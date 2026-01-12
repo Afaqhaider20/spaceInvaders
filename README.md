@@ -6,6 +6,10 @@ This is a practice project creating a Space Invaders game using HTML5 Canvas and
 
 A classic Space Invaders-style game where you control a spaceship to defend Earth from alien invaders. Destroy all aliens to advance through levels and achieve victory!
 
+## Preview
+
+![Game Preview](./img/preview.png)
+
 ## Features
 
 - **Player Controls**: Move your ship left/right with arrow keys and shoot projectiles with Spacebar or 'A' key
