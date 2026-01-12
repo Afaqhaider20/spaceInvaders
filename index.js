@@ -8,6 +8,7 @@ canvas.height = window.innerHeight;
 const GAME_STATES = {
     GREETING: 'greeting',
     PLAYING: 'playing',
+    LEVEL_COMPLETE: 'level_complete',
     SUCCESS: 'success',
     FAILURE: 'failure'
 };
@@ -17,6 +18,14 @@ let score = 0;
 let level = 1;
 let lastEnemyShootTime = 0;
 const enemyShootInterval = 2000; // Shoot every 2 seconds (in milliseconds)
+let lastPlayerShootTime = 0;
+let canShoot = true;
+let spacePressed = false;
+let rapidFireEnabled = false;
+let rapidFireEndTime = 0;
+
+// Theme color
+const PRIMARY_COLOR = '#15ff00';
 
 // Load screen images
 const greetingImage = new Image();
@@ -131,6 +140,8 @@ class Enemy {
         this.image = image;
         this.width = 60;
         this.height = 60;
+        this.health = 2; // Enemies take 2 hits to die
+        this.maxHealth = 2;
     }
 
     draw(){
@@ -141,6 +152,51 @@ class Enemy {
 
     update(){
         this.position.x += this.velocity.x;
+    }
+}
+
+class Powerup {
+    constructor({position}){
+        this.position = position;
+        this.velocity = {
+            x: 0,
+            y: 3
+        };
+        this.width = 40;
+        this.height = 40;
+        this.type = 'rapidFire'; // For now, only rapid fire powerup
+    }
+
+    draw(){
+        ctx.fillStyle = PRIMARY_COLOR;
+        ctx.strokeStyle = PRIMARY_COLOR;
+        ctx.lineWidth = 2;
+        
+        // Draw a star/powerup shape
+        ctx.beginPath();
+        const centerX = this.position.x + this.width / 2;
+        const centerY = this.position.y + this.height / 2;
+        const outerRadius = this.width / 2;
+        const innerRadius = outerRadius / 2;
+        
+        for (let i = 0; i < 10; i++) {
+            const angle = (Math.PI * i) / 5;
+            const radius = i % 2 === 0 ? outerRadius : innerRadius;
+            const x = centerX + Math.cos(angle) * radius;
+            const y = centerY + Math.sin(angle) * radius;
+            if (i === 0) {
+                ctx.moveTo(x, y);
+            } else {
+                ctx.lineTo(x, y);
+            }
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+
+    update(){
+        this.position.y += this.velocity.y;
     }
 }
 
@@ -156,13 +212,14 @@ const player = new Player();
 const projectiles = []; // Player projectiles
 const enemyProjectiles = []; // Enemy projectiles
 const enemies = [];
+const powerups = [];
 
 // Initialize enemies based on level
 function createEnemies() {
     enemies.length = 0;
-    // Increase difficulty with level
-    const rows = 3 + Math.floor(level / 2); // More rows as level increases
-    const cols = 8 + Math.floor(level / 2); // More columns as level increases
+    // Increase difficulty with level (up to 4 levels)
+    const rows = 3 + Math.floor((level - 1) / 2); // More rows as level increases
+    const cols = 8 + Math.floor((level - 1) / 2); // More columns as level increases
     const enemyWidth = 60;
     const enemyHeight = 60;
     const spacing = 80;
@@ -180,6 +237,19 @@ function createEnemies() {
                 imageSrc: imageSrc
             }));
         }
+    }
+}
+
+// Spawn powerup randomly when enemy is destroyed
+function maybeSpawnPowerup(position) {
+    // 3% chance to spawn powerup (reduced frequency)
+    if (Math.random() < 0.03) {
+        powerups.push(new Powerup({
+            position: {
+                x: position.x,
+                y: position.y
+            }
+        }));
     }
 }
 
@@ -223,6 +293,65 @@ function checkPlayerCollision(projectile, player) {
     );
 }
 
+// Button data structure
+let currentButton = null;
+
+// Draw button helper function
+function drawButton(x, y, width, height, text) {
+    // Store button data for click detection
+    currentButton = { x, y, width, height, text };
+    
+    // Draw button background (black fill)
+    ctx.fillStyle = 'black';
+    ctx.fillRect(x - width / 2, y - height / 2, width, height);
+    
+    // Draw button border (#15ff00)
+    ctx.strokeStyle = PRIMARY_COLOR;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - width / 2, y - height / 2, width, height);
+    
+    // Draw button text (#15ff00)
+    ctx.fillStyle = PRIMARY_COLOR;
+    ctx.font = '24px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y);
+}
+
+// Check if click is on button
+function isClickOnButton(mouseX, mouseY, button) {
+    if (!button) return false;
+    return (
+        mouseX >= button.x - button.width / 2 &&
+        mouseX <= button.x + button.width / 2 &&
+        mouseY >= button.y - button.height / 2 &&
+        mouseY <= button.y + button.height / 2
+    );
+}
+
+// Handle button clicks
+function handleButtonClick() {
+    if (gameState === GAME_STATES.GREETING) {
+        resetGame();
+    } else if (gameState === GAME_STATES.LEVEL_COMPLETE) {
+        // Advance to next level
+        level++;
+        enemyProjectiles.length = 0;
+        projectiles.length = 0;
+        powerups.length = 0;
+        rapidFireEnabled = false;
+        createEnemies();
+        player.position = {
+            x: canvas.width / 2 - player.width / 2,
+            y: canvas.height - player.height - 20
+        };
+        player.velocity = { x: 0, y: 0 };
+        gameState = GAME_STATES.PLAYING;
+    } else if (gameState === GAME_STATES.SUCCESS || gameState === GAME_STATES.FAILURE) {
+        resetGame();
+    }
+}
+
 // Draw greeting screen
 function drawGreetingScreen() {
     ctx.fillStyle = 'black';
@@ -236,13 +365,14 @@ function drawGreetingScreen() {
         ctx.drawImage(greetingImage, x, y, imgWidth, imgHeight);
     }
     
-    ctx.fillStyle = 'white';
+    ctx.fillStyle = PRIMARY_COLOR;
     ctx.font = '48px Arial';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
     ctx.fillText('SPACE INVADERS', canvas.width / 2, 100);
     
-    ctx.font = '24px Arial';
-    ctx.fillText('Press SPACE or A to start', canvas.width / 2, canvas.height - 100);
+    // Draw start button
+    drawButton(canvas.width / 2, canvas.height - 100, 300, 50, 'Start');
 }
 
 // Draw success screen
@@ -258,16 +388,44 @@ function drawSuccessScreen() {
         ctx.drawImage(successImage, x, y, imgWidth, imgHeight);
     }
     
-    ctx.fillStyle = 'green';
+    ctx.fillStyle = PRIMARY_COLOR;
     ctx.font = '48px Arial';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
     ctx.fillText('VICTORY!', canvas.width / 2, 100);
     
-    ctx.fillStyle = 'white';
     ctx.font = '24px Arial';
-    ctx.fillText('You successfully defended Earth!', canvas.width / 2, canvas.height - 200);
-    ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height - 150);
-    ctx.fillText('Press SPACE or A to play again', canvas.width / 2, canvas.height - 100);
+    ctx.fillText('You successfully defended Earth!', canvas.width / 2, canvas.height - 250);
+    ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height - 200);
+    
+    // Draw try again button
+    drawButton(canvas.width / 2, canvas.height - 100, 300, 50, 'Try Again');
+}
+
+// Draw level complete screen
+function drawLevelCompleteScreen() {
+    ctx.fillStyle = 'black';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    if (successImage.complete) {
+        const imgWidth = 300;
+        const imgHeight = 300;
+        const x = canvas.width / 2 - imgWidth / 2;
+        const y = canvas.height / 2 - imgHeight / 2 - 50;
+        ctx.drawImage(successImage, x, y, imgWidth, imgHeight);
+    }
+    
+    ctx.fillStyle = PRIMARY_COLOR;
+    ctx.font = '48px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`LEVEL ${level} COMPLETE!`, canvas.width / 2, 100);
+    
+    ctx.font = '24px Arial';
+    ctx.fillText(`Score: ${score}`, canvas.width / 2, canvas.height - 200);
+    
+    // Draw next level button
+    drawButton(canvas.width / 2, canvas.height - 100, 300, 50, 'Next Level');
 }
 
 // Draw failure screen
@@ -283,36 +441,31 @@ function drawFailureScreen() {
         ctx.drawImage(failureImage, x, y, imgWidth, imgHeight);
     }
     
-    ctx.fillStyle = 'red';
+    ctx.fillStyle = PRIMARY_COLOR;
     ctx.font = '48px Arial';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
     ctx.fillText('DEFEATED!', canvas.width / 2, 100);
     
-    ctx.fillStyle = 'white';
     ctx.font = '24px Arial';
-    ctx.fillText('The aliens have invaded!', canvas.width / 2, canvas.height - 200);
-    ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height - 150);
-    ctx.fillText('Press SPACE or A to try again', canvas.width / 2, canvas.height - 100);
+    ctx.fillText('The aliens have invaded!', canvas.width / 2, canvas.height - 250);
+    ctx.fillText(`Final Score: ${score}`, canvas.width / 2, canvas.height - 200);
+    
+    // Draw try again button
+    drawButton(canvas.width / 2, canvas.height - 100, 300, 50, 'Try Again');
 }
 
 // Check win/lose conditions
 function checkGameState() {
     // Check if all enemies are destroyed (level complete)
     if (enemies.length === 0 && gameState === GAME_STATES.PLAYING) {
-        // Check if there are more levels
-        if (level >= 2) {
+        // Check if there are more levels (4 total levels)
+        if (level >= 4) {
             // Game complete - show success screen
             gameState = GAME_STATES.SUCCESS;
         } else {
-            // Advance to next level
-            level++;
-            enemyProjectiles.length = 0;
-            projectiles.length = 0;
-            createEnemies();
-            player.position = {
-                x: canvas.width / 2 - player.width / 2,
-                y: canvas.height - player.height - 20
-            };
+            // Show level complete screen
+            gameState = GAME_STATES.LEVEL_COMPLETE;
         }
         return;
     }
@@ -333,7 +486,13 @@ function resetGame() {
     level = 1;
     projectiles.length = 0;
     enemyProjectiles.length = 0;
+    powerups.length = 0;
     lastEnemyShootTime = Date.now();
+    lastPlayerShootTime = 0;
+    canShoot = true;
+    spacePressed = false;
+    rapidFireEnabled = false;
+    rapidFireEndTime = 0;
     createEnemies();
     player.position = {
         x: canvas.width / 2 - player.width / 2,
@@ -345,11 +504,99 @@ function resetGame() {
 
 // Draw UI (score and level)
 function drawUI() {
-    ctx.fillStyle = 'white';
+    ctx.fillStyle = PRIMARY_COLOR;
     ctx.font = '24px Arial';
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
     ctx.fillText(`Score: ${score}`, 20, 40);
     ctx.fillText(`Level: ${level}`, 20, 70);
+    
+    // Show rapid fire status
+    if (rapidFireEnabled) {
+        const timeLeft = Math.ceil((rapidFireEndTime - Date.now()) / 1000);
+        ctx.fillText(`Rapid Fire: ${timeLeft}s`, 20, 100);
+    }
+}
+
+// Draw controls on the right side
+function drawControls() {
+    const controlsX = canvas.width - 200;
+    const controlsY = 40;
+    const buttonSize = 30;
+    const spacing = 10;
+    
+    ctx.fillStyle = PRIMARY_COLOR;
+    ctx.font = '18px Arial';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('CONTROLS', controlsX, controlsY);
+    
+    let yPos = controlsY + 40;
+    
+    // Arrow keys
+    ctx.font = '14px Arial';
+    ctx.fillText('Move:', controlsX, yPos);
+    yPos += 30;
+    
+    // Up arrow
+    drawKeyButton(controlsX + 20, yPos, buttonSize, buttonSize, '↑');
+    // Left, Down, Right
+    drawKeyButton(controlsX, yPos + buttonSize + spacing, buttonSize, buttonSize, '←');
+    drawKeyButton(controlsX + 20, yPos + buttonSize + spacing, buttonSize, buttonSize, '↓');
+    drawKeyButton(controlsX + 40, yPos + buttonSize + spacing, buttonSize, buttonSize, '→');
+    
+    yPos += (buttonSize + spacing) * 2 + 20;
+    
+    // Spacebar
+    ctx.fillText('Shoot:', controlsX, yPos);
+    yPos += 30;
+    drawKeyButton(controlsX, yPos, buttonSize * 3, buttonSize, 'SPACE');
+}
+
+// Draw a keyboard button
+function drawKeyButton(x, y, width, height, text) {
+    // Button background
+    ctx.fillStyle = 'black';
+    ctx.fillRect(x, y, width, height);
+    
+    // Button border
+    ctx.strokeStyle = PRIMARY_COLOR;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, width, height);
+    
+    // Button text
+    ctx.fillStyle = PRIMARY_COLOR;
+    ctx.font = '12px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + width / 2, y + height / 2);
+}
+
+// Fire projectiles function
+function fireProjectiles() {
+    const spacing = 15;
+    projectiles.push(new Projectile({
+        position: {
+            x: player.position.x + player.width / 2 - spacing,
+            y: player.position.y
+        },
+        velocity: {
+            x: 0,
+            y: -15
+        },
+        color: PRIMARY_COLOR
+    }));
+    projectiles.push(new Projectile({
+        position: {
+            x: player.position.x + player.width / 2 + spacing,
+            y: player.position.y
+        },
+        velocity: {
+            x: 0,
+            y: -15
+        },
+        color: PRIMARY_COLOR
+    }));
 }
 
 const animate = () => {
@@ -365,17 +612,37 @@ const animate = () => {
         return;
     }
     
+    if (gameState === GAME_STATES.LEVEL_COMPLETE) {
+        drawLevelCompleteScreen();
+        return;
+    }
+    
     if (gameState === GAME_STATES.FAILURE) {
         drawFailureScreen();
         return;
     }
     
     // Playing state
+    currentButton = null; // Reset button when playing
     ctx.fillStyle = 'black';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     
     // Draw UI
     drawUI();
+    
+    // Check rapid fire expiration
+    if (rapidFireEnabled && Date.now() > rapidFireEndTime) {
+        rapidFireEnabled = false;
+    }
+    
+    // Rapid fire logic (if enabled and spacebar is held)
+    if (rapidFireEnabled && spacePressed && gameState === GAME_STATES.PLAYING) {
+        const currentTime = Date.now();
+        if (currentTime - lastPlayerShootTime > 100) { // Rapid fire every 100ms
+            fireProjectiles();
+            lastPlayerShootTime = currentTime;
+        }
+    }
     
     // Enemy shooting logic
     const currentTime = Date.now();
@@ -423,9 +690,18 @@ const animate = () => {
         for (let j = enemies.length - 1; j >= 0; j--) {
             const enemy = enemies[j];
             if (checkCollision(projectile, enemy)) {
-                enemies.splice(j, 1);
+                // Reduce enemy health
+                enemy.health--;
+                // Remove projectile
                 projectiles.splice(i, 1);
-                score += 10; // Points for killing an enemy
+                
+                // If enemy health reaches 0, destroy it
+                if (enemy.health <= 0) {
+                    const enemyPos = { x: enemy.position.x + enemy.width / 2, y: enemy.position.y + enemy.height / 2 };
+                    enemies.splice(j, 1);
+                    score += 10; // Points for killing an enemy
+                    maybeSpawnPowerup(enemyPos);
+                }
                 break;
             }
         }
@@ -459,19 +735,54 @@ const animate = () => {
         }
     }
     
+    // Update and draw powerups
+    for (let i = powerups.length - 1; i >= 0; i--) {
+        const powerup = powerups[i];
+        powerup.update();
+        powerup.draw();
+        
+        // Check collision with player
+        if (powerup.position.x + powerup.width > player.position.x &&
+            powerup.position.x < player.position.x + player.width &&
+            powerup.position.y + powerup.height > player.position.y &&
+            powerup.position.y < player.position.y + player.height) {
+            // Activate rapid fire
+            rapidFireEnabled = true;
+            rapidFireEndTime = Date.now() + 10000; // 10 seconds
+            powerups.splice(i, 1);
+        }
+        
+        // Remove powerups that go off screen
+        if (powerup.position.y > canvas.height) {
+            powerups.splice(i, 1);
+        }
+    }
+    
     checkGameState();
 }
 
 animate();
 
+// Mouse click handler for buttons
+canvas.addEventListener('click', (event) => {
+    const rect = canvas.getBoundingClientRect();
+    const mouseX = event.clientX - rect.left;
+    const mouseY = event.clientY - rect.top;
+    
+    if (isClickOnButton(mouseX, mouseY, currentButton)) {
+        handleButtonClick();
+    }
+});
+
 addEventListener('keydown', (event) => {
-    // Handle game state transitions
-    if (event.key === ' ' || event.key === 'a' || event.key === 'A') {
+    // Handle game state transitions (spacebar still works as alternative)
+    if (event.key === ' ') {
         if (gameState === GAME_STATES.GREETING || 
             gameState === GAME_STATES.SUCCESS || 
-            gameState === GAME_STATES.FAILURE) {
+            gameState === GAME_STATES.FAILURE ||
+            gameState === GAME_STATES.LEVEL_COMPLETE) {
             event.preventDefault();
-            resetGame();
+            handleButtonClick();
             return;
         }
     }
@@ -496,53 +807,22 @@ addEventListener('keydown', (event) => {
             break;
         case ' ':
             event.preventDefault(); // Prevent page scroll
-            // Fire two projectiles side by side from center-top of player
-            const spacing = 15; // Distance between the two projectiles
-            projectiles.push(new Projectile({
-                position: {
-                    x: player.position.x + player.width / 2 - spacing,
-                    y: player.position.y
-                },
-                velocity: {
-                    x: 0,
-                    y: -15  // Move upward
-                }
-            }));
-            projectiles.push(new Projectile({
-                position: {
-                    x: player.position.x + player.width / 2 + spacing,
-                    y: player.position.y
-                },
-                velocity: {
-                    x: 0,
-                    y: -15  // Move upward
-                }
-            }));
+            spacePressed = true;
+            // Only fire on press if rapid fire is not enabled
+            if (!rapidFireEnabled && canShoot) {
+                fireProjectiles();
+                canShoot = false;
+                lastPlayerShootTime = Date.now();
+            }
             break;
         case 'a':
         case 'A':
-            // Fire two projectiles side by side from center-top of player
-            const spacingA = 15; // Distance between the two projectiles
-            projectiles.push(new Projectile({
-                position: {
-                    x: player.position.x + player.width / 2 - spacingA,
-                    y: player.position.y
-                },
-                velocity: {
-                    x: 0,
-                    y: -15  // Move upward
-                }
-            }));
-            projectiles.push(new Projectile({
-                position: {
-                    x: player.position.x + player.width / 2 + spacingA,
-                    y: player.position.y
-                },
-                velocity: {
-                    x: 0,
-                    y: -15  // Move upward
-                }
-            }));
+            // Fire on press (same as spacebar)
+            if (canShoot) {
+                fireProjectiles();
+                canShoot = false;
+                lastPlayerShootTime = Date.now();
+            }
             break;
     }
 });
@@ -556,6 +836,14 @@ addEventListener('keyup', (event) => {
         case 'ArrowUp':
         case 'ArrowDown':
             player.velocity.y = 0;
+            break;
+        case ' ':
+            spacePressed = false;
+            canShoot = true; // Allow shooting again when released
+            break;
+        case 'a':
+        case 'A':
+            canShoot = true; // Allow shooting again when released
             break;
     }
 });
